@@ -25,7 +25,15 @@ import random
 import pickle
 from tqdm import tqdm
 
-client = oa()
+client = None
+
+
+def get_openai_client():
+    """Create the OpenAI client only when an API-backed path is used."""
+    global client
+    if client is None:
+        client = oa()
+    return client
 
 
 def chatWithOpenAI_APIs(modelname="gpt-3.5-turbo-1106",
@@ -33,7 +41,7 @@ def chatWithOpenAI_APIs(modelname="gpt-3.5-turbo-1106",
                         utter="",
                         ):
 
-    res = client.chat.completions.create(
+    res = get_openai_client().chat.completions.create(
         model=modelname,
         # prompt=f"Instruction: {prompt}. User: {utter}. System: ",
         messages=[
@@ -46,15 +54,17 @@ def chatWithOpenAI_APIs(modelname="gpt-3.5-turbo-1106",
 
 
 def chatWithOpenAI__LogLogits(modelname="gpt-3.5-turbo-1106",
-                              messages=[],
+                              messages=None,
                               num_top_logprobs=5):
+    if messages is None:
+        messages = []
     # empty_prefix=[{"role":"system","content":""},]
     # empty_prefix.extend(messages)
 
     # print("messages: ",messages)
     # print(type(messages[0]))
 
-    res = client.chat.completions.create(
+    res = get_openai_client().chat.completions.create(
         model=modelname,
         messages=messages,
         logprobs=True,
@@ -119,7 +129,7 @@ def chatting_to_generate_positive_dialogues(
         {"role": "user", "content": utter}
     ]
     for _ in range(L):
-        res = client.chat.completions.create(
+        res = get_openai_client().chat.completions.create(
             model=modelname,
             # prompt=f"Instruction: {prompt}. User: {utter}. System: ",
             messages=dialogue)

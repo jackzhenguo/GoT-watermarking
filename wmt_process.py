@@ -11,6 +11,7 @@ WMT dataset process scripts.
 """
 
 import os
+import re
 if __name__ == "__main__":
     os.environ["CUDA_VISIBLE_DEVICES"] = "0"
     os.environ["TORCH_USE_CUDA_DSA"]="1"
@@ -108,6 +109,8 @@ def load_wmt_datals(tokenizer,
                     is_test=0,
                     use_opensource=0,
                     ):
+    if max_length < 2:
+        raise ValueError("max_length must be at least 2.")
 
     lm_tokenizer = tokenizer
     tasks_we_used = [
@@ -163,7 +166,14 @@ def load_wmt_datals(tokenizer,
                for x in inp_ls]
     p_idxls = []
     for p in prompts:
-        p_idxls.append(lm_tokenizer(p, return_tensors="pt").input_ids[0])
+        p_idxls.append(
+            lm_tokenizer(
+                p,
+                return_tensors="pt",
+                truncation=True,
+                max_length=max_length - 1,
+            ).input_ids[0]
+        )
 
     if use_local_model_with_wrmk is None:
         if is_test==0:
@@ -198,17 +208,26 @@ def load_wmt_datals(tokenizer,
                 lm_tokenizer,
             )
         else:
+            def cache_component(value):
+                return re.sub(r"[^A-Za-z0-9._-]+", "__", value).strip("._")
+
+            victim_cache_key = cache_component(model_name)
+            student_cache_key = cache_component(tokenizer_name or "student")
             return commonly_used_opensource_post_process(
-            openai_tmp_save_pth+".open",
-            inp_ls,
-            pp,
-            model_name,
-            topk,
-            max_length,
-            p_idxls,
-            V,
-            lm_tokenizer,
-            victim="meta-llama/Meta-Llama-3-70B-Instruct",
+                (
+                    f"{openai_tmp_save_pth}.open."
+                    f"{victim_cache_key}.{student_cache_key}."
+                    f"maxlen_{max_length}.pkl"
+                ),
+                inp_ls,
+                pp,
+                model_name,
+                topk,
+                max_length,
+                p_idxls,
+                V,
+                lm_tokenizer,
+                victim=model_name,
             )
     else:
         from watermark.llama3_watermark_gen import commonly_used_wrmk_post_process
@@ -455,54 +474,69 @@ def commonly_used_opensource_post_process(
         ):
 
     if not os.path.exists(save_pth):
-        model=AutoModelForCausalLM.from_pretrained(
+        model = AutoModelForCausalLM.from_pretrained(
             victim,
             device_map="auto",
             torch_dtype=torch.bfloat16,
-            # trust_remote_code=True,
-            # off_load=True,
-            )
-        tokenizer=lm_tokenizer
+        )
+        model.eval()
+        victim_tokenizer = AutoTokenizer.from_pretrained(
+            victim,
+        )
+        if victim_tokenizer.pad_token is None:
+            victim_tokenizer.pad_token = victim_tokenizer.eos_token
 
         print(f"RUNNING {victim} Stealing...")
         text2ls = []
-        idx2_dist_ls = []
-        probsls = []
 
-        device="cuda"
+        model_device = model.get_input_embeddings().weight.device
         for i_for, inp in tqdm(enumerate(inp_ls),
-                               desc="Steal Progress: "):
-            inp_idx=p_idxls[i_for].unsqueeze(0)
-            # inp_idx=inp_idx.to(device)
-
-            outp_idx = model.generate(
-                inp_idx,
-                do_sample=True,
+                               desc="Steal Progress: ",
+                               total=len(inp_ls)):
+            prompt = f"Instruction: {pp} User: {inp} Assistant: "
+            victim_input = victim_tokenizer(
+                prompt,
+                return_tensors="pt",
+                truncation=True,
+                max_length=max_length,
+            ).input_ids.to(model_device)
+            remaining_tokens = max(1, max_length - victim_input.shape[1])
+            with torch.inference_mode():
+                victim_output = model.generate(
+                    victim_input,
+                    do_sample=False,
+                    max_new_tokens=min(64, remaining_tokens),
+                    pad_token_id=victim_tokenizer.pad_token_id,
                 )
-            # shape: [bs, sql-1,V]
-            outp_dist=model(outp_idx[:,:-1]).logits[0,:,:topk]
-            outp_idx=outp_idx.squeeze(0)
-            
-            text2ls.append(outp_idx.to("cpu"))
-            probsls.append(outp_dist[:,0].to("cpu"))
-            idx2_dist_ls.append(outp_dist.to("cpu"))
-            outp_idx=None
-            outp_dist=None
+            response_ids = victim_output[0, victim_input.shape[1]:]
+            response_text = victim_tokenizer.decode(
+                response_ids,
+                skip_special_tokens=True,
+            )
+            student_response_ids = lm_tokenizer(
+                response_text,
+                add_special_tokens=False,
+            ).input_ids
+            combined_ids = p_idxls[i_for].tolist() + student_response_ids
+            text2ls.append(combined_ids[:max_length])
 
-        with open(save_pth,
-                  'wb') as f:
-            pickle.dump([text2ls, probsls, idx2_dist_ls],
-                        f,)
+        cache_dir = os.path.dirname(save_pth)
+        if cache_dir:
+            os.makedirs(cache_dir, exist_ok=True)
+        with open(save_pth, "wb") as f:
+            # Open-source victims do not share a tokenizer with the student,
+            # so token-level victim logprobs are intentionally unavailable.
+            pickle.dump([text2ls, None, None], f)
+        del model
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
     else:
         print("Directly Loading...")
-        # from collections import OrderedDict
-        with open(save_pth, 'rb') as f:
-            data = pickle.load(f,)
+        with open(save_pth, "rb") as f:
+            data = pickle.load(f)
         text2ls = data[0]
-        probsls = data[1]
-        idx2_dist_ls = data[2]
 
-    return p_idxls, text2ls, probsls, idx2_dist_ls
+    return p_idxls, text2ls, None, None
 
 def infer_wmt(modelname, task_name, res_pth,
               test_set_take_num=100,

@@ -1,0 +1,17 @@
+# LoRD-MEA runtime dependencies for the RTX 5090 WSL2 reproduction.
+# PyTorch is installed separately by scripts/repro_wsl_setup.sh so that the
+# CUDA 13.0 wheel can be selected explicitly.
+accelerate==0.34.2
+datasets==2.21.0
+huggingface-hub==0.24.7
+numpy==1.26.4
+openai==1.109.1
+peft==0.12.0
+protobuf==4.25.5
+safetensors==0.4.5
+scikit-learn==1.5.2
+sentencepiece==0.2.0
+tensorboard==2.17.1
+tokenizers==0.19.1
+tqdm==4.66.5
+transformers==4.44.2

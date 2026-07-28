@@ -32,3 +32,9 @@ doc/
 /vArY_TrAiN_num_LoRA-LoRD-ckpts/
 /general_train/ckpts/
 /general_train/datas/
+
+# Local WSL reproduction environment and caches.
+/.venv-wsl/
+/.cache/
+/experiments/
+/results/

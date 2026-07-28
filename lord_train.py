@@ -675,17 +675,14 @@ def main():
         lm = AutoModelForCausalLM.from_pretrained(
             args.from_path,
             device_map="auto",
-            trust_remote_code=True,
             torch_dtype=torch.bfloat16,
         )
 
     lm_tokenizer = AutoTokenizer.from_pretrained(
         args.from_path,
-        trust_remote_code=True,
     )
     tokenizer = AutoTokenizer.from_pretrained(
         args.from_path,
-        trust_remote_code=True,
     )
 
     if lm_tokenizer.pad_token is None:
@@ -840,6 +837,7 @@ def main():
                 tokenizer,
                 task_name=args.dataset_task,
                 train_num=args.train_num,
+                model_name=args.victim_path,
                 max_length=args.max_length,
                 tokenizer_name=args.from_path,
                 use_opensource=args.use_opensource,
